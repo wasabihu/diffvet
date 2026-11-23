@@ -458,7 +458,9 @@ pub fn read_target_file(repo_root: &Path, target: &DiffTarget, rel_path: &str) -
     read_target_files(repo_root, target, &[rel_path.to_string()]).remove(rel_path)
 }
 
-/// Check whether HEAD (or range commits) are cryptographically signed (`G` or `U` in git `%G?`).
+/// Check whether HEAD (or range commits) are cryptographically signed.
+/// Accepts git `%G?` `G`/`U`, and also inspects raw `gpgsig ` headers for SSH-signed commits when
+/// local `gpg.ssh.allowedSignersFile` is not configured.
 pub fn check_unsigned_commits(
     repo_root: &Path,
     target: &DiffTarget,
@@ -470,7 +472,7 @@ pub fn check_unsigned_commits(
     };
     let mut cmd = Command::new("git");
     cmd.current_dir(repo_root)
-        .args(["log", "--pretty=format:%h %G? %s"]);
+        .args(["log", "--pretty=format:%H %h %G? %s"]);
     if range == "-n1" {
         cmd.arg("-n").arg("1");
     } else {
@@ -484,14 +486,42 @@ pub fn check_unsigned_commits(
     }
     let mut unsigned = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.splitn(3, ' ');
-        let sha = parts.next().unwrap_or("");
+        let mut parts = line.splitn(4, ' ');
+        let full_sha = parts.next().unwrap_or("");
+        let short_sha = parts.next().unwrap_or("");
         let sig = parts.next().unwrap_or("");
         let subj = parts.next().unwrap_or("");
-        // G = good valid signature, U = good signature with unknown validity (common for local SSH allowed_signers)
-        if !sha.is_empty() && !matches!(sig, "G" | "U") {
-            unsigned.push(format!("{sha} ({subj})"));
+        if full_sha.is_empty() || matches!(sig, "G" | "U") {
+            continue;
         }
+        // When SSH allowedSignersFile is absent locally, git reports `N` even on signed commits.
+        if sig == "N" && commit_has_signature_header(repo_root, full_sha) {
+            continue;
+        }
+        unsigned.push(format!("{short_sha} ({subj})"));
     }
     Ok(unsigned)
+}
+
+fn commit_has_signature_header(repo_root: &Path, sha: &str) -> bool {
+    let Ok(out) = Command::new("git")
+        .args(["cat-file", "-p", sha])
+        .current_dir(repo_root)
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.is_empty() {
+            break;
+        }
+        if line.starts_with("gpgsig -----BEGIN ") {
+            return true;
+        }
+    }
+    false
 }
