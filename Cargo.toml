@@ -1,0 +1,31 @@
+[package]
+name = "diffvet"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "50ms deterministic diff & PR gate for AI-generated code: catches weakened tests, silent error swallowing, slop, leaks, and architecture drift."
+license = "MIT"
+repository = "https://github.com/wasabihu/diffvet"
+keywords = ["ai", "git", "linter", "diff", "tree-sitter"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+globset = "0.4"
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tree-sitter = "0.24"
+tree-sitter-javascript = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-rust = "0.23"
+tree-sitter-typescript = "0.23"
+
+[dev-dependencies]
+tempfile = "3.14"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

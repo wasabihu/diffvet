@@ -1,0 +1,16 @@
+name: diffvet PR gate
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  diffvet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install diffvet --locked
+      - run: diffvet check --base origin/${{ github.base_ref }}

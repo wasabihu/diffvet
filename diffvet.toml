@@ -1,0 +1,35 @@
+# diffvet dogfooding config — checks diffvet's own PRs and commits
+ignore = [
+  "target/**",
+]
+
+[test_integrity]
+enabled = true
+check_deleted_assertions = true
+check_skipped_tests = true
+check_assertionless_tests = true
+
+[slop_guard]
+enabled = true
+check_empty_catch = true
+check_rust_unwrap = true
+check_ts_escape_hatches = true
+check_debug_prints = true
+strict_unwrap = false
+
+[pr_hygiene]
+enabled = true
+check_abs_paths = true
+check_secrets = true
+check_lockfiles = true
+require_signed = false
+
+[[arch.forbid_imports]]
+from = "src/diff.rs"
+deny = ["crate::ast", "crate::rules"]
+reason = "Diff parser layer must stay pure and independent of AST or rule modules."
+
+[[arch.forbid_imports]]
+from = "src/finding.rs"
+deny = ["crate::ast", "crate::rules", "crate::diff"]
+reason = "Finding/Report schema must remain a leaf module."
