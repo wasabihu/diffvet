@@ -330,7 +330,14 @@ pub fn git_repo_root(cwd: &Path) -> Result<std::path::PathBuf, String> {
 }
 
 pub fn collect_git_diff(repo_root: &Path, target: &DiffTarget) -> Result<String, String> {
-    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--unified=0"];
+    let mut args = vec![
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--unified=0",
+    ];
     let range_owned: String;
     match target {
         DiffTarget::Staged => args.push("--cached"),

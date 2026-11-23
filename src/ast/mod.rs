@@ -22,18 +22,27 @@ pub fn node_text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
     source.get(node.byte_range()).unwrap_or("")
 }
 
-/// Returns true if a Rust AST node sits inside a `#[cfg(test)]` item/module.
+fn is_rust_cfg_test_attr(attr: &str) -> bool {
+    let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.starts_with("#[test]") || compact.ends_with("::test]") || compact.contains("::test(")
+    {
+        return true;
+    }
+    if let Some(idx) = compact.find("cfg(") {
+        let rest = &compact[idx + 4..];
+        return rest
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|tok| tok == "test");
+    }
+    false
+}
+
+/// Returns true if a Rust AST node sits inside a `#[cfg(test)]` or `#[cfg(all(test, ...))]` item.
 pub fn inside_rust_cfg_test(node: Node<'_>, source: &str) -> bool {
     let mut cur = Some(node);
     while let Some(n) = cur {
         if matches!(n.kind(), "mod_item" | "function_item" | "impl_item")
-            && has_preceding_rust_attr(n, source, |attr| {
-                let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
-                compact.contains("cfg(test)")
-                    || compact.contains("cfg(any(test")
-                    || compact.starts_with("#[test]")
-                    || compact.ends_with("::test]")
-            })
+            && has_preceding_rust_attr(n, source, is_rust_cfg_test_attr)
         {
             return true;
         }

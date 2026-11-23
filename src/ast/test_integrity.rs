@@ -299,22 +299,36 @@ fn check_ts_test_node(
     };
     let fn_text = node_text(func, source).trim();
 
-    if cfg.test_integrity.check_skipped_tests
-        && cfg.is_rule_enabled("test-integrity/skipped-test")
-        && matches!(
+    if cfg.test_integrity.check_skipped_tests && cfg.is_rule_enabled("test-integrity/skipped-test")
+    {
+        if matches!(
             fn_text,
             "it.skip" | "test.skip" | "describe.skip" | "xit" | "xtest" | "xdescribe"
-        )
-    {
-        out.push(Finding {
-            rule: "test-integrity/skipped-test".to_string(),
-            severity: Severity::Error,
-            file: path.to_string(),
-            line,
-            message: format!("added skipped test call `{fn_text}(...)`"),
-            hint: "enable and fix the test instead of skipping it".to_string(),
-        });
-        return;
+        ) {
+            out.push(Finding {
+                rule: "test-integrity/skipped-test".to_string(),
+                severity: Severity::Error,
+                file: path.to_string(),
+                line,
+                message: format!("added skipped test call `{fn_text}(...)`"),
+                hint: "enable and fix the test instead of skipping it".to_string(),
+            });
+            return;
+        }
+        if matches!(
+            fn_text,
+            "it.only" | "test.only" | "describe.only" | "fit" | "fdescribe"
+        ) {
+            out.push(Finding {
+                rule: "test-integrity/skipped-test".to_string(),
+                severity: Severity::Error,
+                file: path.to_string(),
+                line,
+                message: format!("added focused test `{fn_text}(...)` which skips all other tests"),
+                hint: "remove `.only` / `fit` / `fdescribe` before committing".to_string(),
+            });
+            return;
+        }
     }
 
     if cfg.test_integrity.check_assertionless_tests
