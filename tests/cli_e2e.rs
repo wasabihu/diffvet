@@ -125,4 +125,11 @@ fn e2e_cli_passes_clean_diff_and_fails_on_slop_with_agent_json() {
     let rules_out = Command::new(bin()).arg("rules").output().unwrap();
     assert!(rules_out.status.success());
     assert!(String::from_utf8_lossy(&rules_out.stdout).contains("test-integrity/deleted-assertion"));
+
+    // 5. Empty --base must fail fast with exit code 2 instead of silently checking 0 files
+    let empty_base = Command::new(bin())
+        .args(["check", "--repo", root.to_str().unwrap(), "--base", ""])
+        .output()
+        .unwrap();
+    assert_eq!(empty_base.status.code(), Some(2));
 }

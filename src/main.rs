@@ -176,8 +176,16 @@ fn main() -> ExitCode {
                 let target = if staged {
                     DiffTarget::Staged
                 } else if let Some(b) = base {
+                    if b.trim().is_empty() {
+                        eprintln!("diffvet: --base must not be empty");
+                        return ExitCode::from(2);
+                    }
                     DiffTarget::Base(b)
                 } else if let Some(r) = range {
+                    if r.trim().is_empty() {
+                        eprintln!("diffvet: --range must not be empty");
+                        return ExitCode::from(2);
+                    }
                     DiffTarget::Range(r)
                 } else {
                     DiffTarget::WorkingTree
