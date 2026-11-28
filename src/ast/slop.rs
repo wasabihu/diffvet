@@ -71,7 +71,7 @@ fn check_rust_node(
         return;
     }
 
-    if node.kind() == "macro_invocation" && cfg.slop_guard.check_rust_unwrap {
+    if node.kind() == "macro_invocation" && cfg.slop_guard.check_debug_prints {
         if let Some(mac) = node.child_by_field_name("macro") {
             let name = node_text(mac, source);
             if matches!(name, "todo" | "unimplemented" | "dbg") {
