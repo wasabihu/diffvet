@@ -9,6 +9,15 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_diffvet")
 }
 
+fn clean_diffvet_cmd() -> Command {
+    let mut cmd = Command::new(bin());
+    for var in diffvet::agent::KNOWN_AGENT_ENV_VARS {
+        cmd.env_remove(var);
+    }
+    cmd.env_remove("TERM_PROGRAM");
+    cmd
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(args)
@@ -51,7 +60,7 @@ fn e2e_cli_passes_clean_diff_and_fails_on_slop_with_agent_json() {
     .unwrap();
     git(root, &["add", "src/lib.rs"]);
 
-    let ok_out = Command::new(bin())
+    let ok_out = clean_diffvet_cmd()
         .args(["check", "--repo", root.to_str().unwrap(), "--staged"])
         .output()
         .unwrap();
@@ -132,4 +141,81 @@ fn e2e_cli_passes_clean_diff_and_fails_on_slop_with_agent_json() {
         .output()
         .unwrap();
     assert_eq!(empty_base.status.code(), Some(2));
+}
+
+#[test]
+fn e2e_cli_auto_format_switches_for_agent_env_and_respects_explicit_override() {
+    let tmp = TempDir::new().expect("tempdir");
+    let root = tmp.path();
+
+    git(root, &["init", "-b", "main"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+    )
+    .unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "initial"]);
+
+    fs::write(
+        root.join("src/lib.rs"),
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\npub fn mul(a: i32, b: i32) -> i32 { a * b }\n",
+    )
+    .unwrap();
+    git(root, &["add", "src/lib.rs"]);
+    let repo_str = root.to_str().unwrap();
+
+    // 1. Clean environment without --format -> human output
+    let human_default = clean_diffvet_cmd()
+        .args(["check", "--repo", repo_str, "--staged"])
+        .output()
+        .unwrap();
+    assert!(human_default.status.success());
+    assert!(String::from_utf8_lossy(&human_default.stdout).contains("diffvet: PASS"));
+
+    // 2. AI_AGENT standard env without --format -> compact single-line agent JSON
+    let ai_agent_out = clean_diffvet_cmd()
+        .env("AI_AGENT", "custom-agent")
+        .args(["check", "--repo", repo_str, "--staged"])
+        .output()
+        .unwrap();
+    assert!(ai_agent_out.status.success());
+    let ai_agent_stdout = String::from_utf8_lossy(&ai_agent_out.stdout);
+    assert_eq!(ai_agent_stdout.lines().count(), 1);
+    let json: serde_json::Value =
+        serde_json::from_slice(&ai_agent_out.stdout).expect("AI_AGENT should emit compact JSON");
+    assert_eq!(json["ok"], true);
+
+    // 3. Explicit agent env (ANTIGRAVITY_AGENT) without --format -> compact JSON
+    let antigravity_out = clean_diffvet_cmd()
+        .env("ANTIGRAVITY_AGENT", "1")
+        .args(["check", "--repo", repo_str, "--staged"])
+        .output()
+        .unwrap();
+    assert!(antigravity_out.status.success());
+    let antigravity_json: serde_json::Value = serde_json::from_slice(&antigravity_out.stdout)
+        .expect("ANTIGRAVITY_AGENT should emit JSON");
+    assert_eq!(antigravity_json["ok"], true);
+
+    // 4. Explicit --format human overrides agent environment detection
+    let override_out = clean_diffvet_cmd()
+        .env("CLAUDECODE", "1")
+        .args(["check", "--repo", repo_str, "--staged", "--format", "human"])
+        .output()
+        .unwrap();
+    assert!(override_out.status.success());
+    assert!(String::from_utf8_lossy(&override_out.stdout).contains("diffvet: PASS"));
+
+    // 5. Piped stdout (!is_tty) with CURSOR_TRACE_ID triggers auto compact JSON
+    let cursor_out = clean_diffvet_cmd()
+        .env("CURSOR_TRACE_ID", "trace-xyz")
+        .args(["check", "--repo", repo_str, "--staged"])
+        .output()
+        .unwrap();
+    assert!(cursor_out.status.success());
+    let cursor_json: serde_json::Value =
+        serde_json::from_slice(&cursor_out.stdout).expect("piped CURSOR_TRACE_ID should emit JSON");
+    assert_eq!(cursor_json["ok"], true);
 }

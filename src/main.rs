@@ -18,11 +18,35 @@ struct Cli {
     command: Commands,
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum OutputFormat {
+    /// Auto-detect: compact agent JSON inside an AI coding agent, human output otherwise
+    Auto,
     Human,
     Agent,
     Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResolvedFormat {
+    Human,
+    Agent,
+    Json,
+}
+
+fn resolve_output_format(requested: OutputFormat, detected_agent: Option<&str>) -> ResolvedFormat {
+    match requested {
+        OutputFormat::Auto => {
+            if detected_agent.is_some() {
+                ResolvedFormat::Agent
+            } else {
+                ResolvedFormat::Human
+            }
+        }
+        OutputFormat::Human => ResolvedFormat::Human,
+        OutputFormat::Agent => ResolvedFormat::Agent,
+        OutputFormat::Json => ResolvedFormat::Json,
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -53,8 +77,8 @@ enum Commands {
         #[arg(long, conflicts_with_all = ["staged", "base", "range"])]
         diff_file: Option<PathBuf>,
 
-        /// Output format: human (default), agent (compact single-line JSON), or json
-        #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
+        /// Output format: auto (default: agent JSON inside an AI coding agent, human otherwise), human, agent, or json
+        #[arg(long, value_enum, default_value_t = OutputFormat::Auto)]
         format: OutputFormat,
 
         /// Treat warnings as errors (exit code 1)
@@ -195,10 +219,12 @@ fn main() -> ExitCode {
 
             match report_res {
                 Ok(report) => {
-                    match format {
-                        OutputFormat::Human => print!("{}", report.render_human()),
-                        OutputFormat::Agent => print!("{}", report.render_agent_json()),
-                        OutputFormat::Json => {
+                    let effective =
+                        resolve_output_format(format, diffvet::agent::detect_agent().as_deref());
+                    match effective {
+                        ResolvedFormat::Human => print!("{}", report.render_human()),
+                        ResolvedFormat::Agent => print!("{}", report.render_agent_json()),
+                        ResolvedFormat::Json => {
                             let pretty = serde_json::to_string_pretty(&report)
                                 .unwrap_or_else(|_| report.render_agent_json());
                             println!("{pretty}");

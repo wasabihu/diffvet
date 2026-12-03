@@ -6,7 +6,7 @@ Zero LLM calls. Zero runtime dependencies. Single 6.8 MB Rust binary powered by 
 
 Coding agents write code fast—and make predictable, expensive mistakes just as fast: quietly deleting test assertions to get a green build, dropping `except Exception: pass` or `as any` to silence errors, leaving `todo!()` / `dbg!()` / hardcoded `/Users/...` paths in public PRs, or crossing architectural boundaries.
 
-`diffvet` inspects **only the lines touched in your diff** (never noisy legacy debt) and emits either a crisp terminal report or compact single-line `--format agent` JSON that feeds straight back into Claude Code, Codex, Antigravity, or CI.
+`diffvet` inspects **only the lines touched in your diff** (never noisy legacy debt) and defaults to `--format auto`: emitting a crisp terminal report for interactive human runs, or automatically switching to compact single-line `--format agent` JSON inside AI coding agents (Claude Code, Codex, Antigravity, Cursor, Gemini CLI, OpenCode, `AI_AGENT`, etc.) with explicit `--format human` / `--format agent` / `--format json` overrides.
 
 ---
 
@@ -65,8 +65,11 @@ cargo install diffvet --locked
 ## Quick Start
 
 ```bash
-# Check working tree vs HEAD (zero config needed)
+# Check working tree vs HEAD (zero config; auto-selects human or agent JSON output)
 diffvet check
+
+# Force human-readable report even inside an AI agent session
+diffvet check --format human
 
 # Check staged changes (ideal for pre-commit)
 diffvet check --staged
@@ -74,7 +77,7 @@ diffvet check --staged
 # Check a feature branch before opening a PR
 diffvet check --base origin/main --require-signed
 
-# Compact single-line JSON for AI coding agent hooks
+# Force compact single-line JSON for AI coding agent hooks or CI
 diffvet check --format agent
 
 # Enforce strict task scope during an agent run
