@@ -8,6 +8,8 @@ enabled = true
 check_deleted_assertions = true
 check_skipped_tests = true
 check_assertionless_tests = true
+check_mutated_assertions = true
+check_deleted_tests = true
 
 [slop_guard]
 enabled = true

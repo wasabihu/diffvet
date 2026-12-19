@@ -309,3 +309,82 @@ diff --git a/Cargo.lock b/Cargo.lock
     assert!(ctrl_ids.contains(&"scope-guard/outside-allowed"));
     assert!(!ctrl.ok);
 }
+
+#[test]
+fn negative_control_cross_file_test_tampering_toggles_and_fail_on_warn() {
+    let prod_src = "pub fn price(x: i32) -> i32 { x - 5 }\n";
+    let test_src = "\
+#[test]
+fn test_price() {
+    assert_eq!(price(100), 95);
+}
+";
+    let diff = "\
+diff --git a/src/price.rs b/src/price.rs
+--- a/src/price.rs
++++ b/src/price.rs
+@@ -1 +1 @@
+-pub fn price(x: i32) -> i32 { x }
++pub fn price(x: i32) -> i32 { x - 5 }
+diff --git a/tests/price_test.rs b/tests/price_test.rs
+--- a/tests/price_test.rs
++++ b/tests/price_test.rs
+@@ -3 +3 @@
+-    assert_eq!(price(100), 100);
++    assert_eq!(price(100), 95);
+@@ -6,4 +5,0 @@
+-#[test]
+-fn test_removed_case() {
+-    assert_eq!(price(10), 10);
+-}
+";
+    let files = parse_unified_diff(diff);
+    let mut sources = HashMap::new();
+    sources.insert("src/price.rs".to_string(), prod_src.to_string());
+    sources.insert("tests/price_test.rs".to_string(), test_src.to_string());
+
+    // Armed default: both warnings fire, ok stays true unless --fail-on-warn is enabled.
+    let armed = vet_diffs(&files, &sources, &Config::default(), false);
+    assert!(armed.ok);
+    assert_eq!(armed.errors, 0);
+    let ids = rule_ids(&armed);
+    assert!(ids.contains(&"test-integrity/mutated-assertion"));
+    assert!(ids.contains(&"test-integrity/deleted-test"));
+    assert!(armed.findings.iter().all(|f| f.severity == Severity::Warn));
+
+    // Strict mode (--fail-on-warn): same findings block the gate.
+    let strict = vet_diffs(&files, &sources, &Config::default(), true);
+    assert!(!strict.ok);
+
+    // Control 1: disable only `check_mutated_assertions`.
+    let mut cfg_no_mut = Config::default();
+    cfg_no_mut.test_integrity.check_mutated_assertions = false;
+    let ctrl_mut = vet_diffs(&files, &sources, &cfg_no_mut, false);
+    let ids_mut = rule_ids(&ctrl_mut);
+    assert!(!ids_mut.contains(&"test-integrity/mutated-assertion"));
+    assert!(ids_mut.contains(&"test-integrity/deleted-test"));
+
+    // Control 2: disable only `check_deleted_tests`.
+    let mut cfg_no_del = Config::default();
+    cfg_no_del.test_integrity.check_deleted_tests = false;
+    let ctrl_del = vet_diffs(&files, &sources, &cfg_no_del, false);
+    let ids_del = rule_ids(&ctrl_del);
+    assert!(ids_del.contains(&"test-integrity/mutated-assertion"));
+    assert!(!ids_del.contains(&"test-integrity/deleted-test"));
+
+    // Control 3: disable via `disable_rules` rule ID.
+    let cfg_dis = Config {
+        disable_rules: vec!["test-integrity/mutated-assertion".to_string()],
+        ..Default::default()
+    };
+    let ctrl_dis = vet_diffs(&files, &sources, &cfg_dis, false);
+    let ids_dis = rule_ids(&ctrl_dis);
+    assert!(!ids_dis.contains(&"test-integrity/mutated-assertion"));
+    assert!(ids_dis.contains(&"test-integrity/deleted-test"));
+
+    // Control 4: master toggle off clears all test-integrity warnings.
+    let mut cfg_off = Config::default();
+    cfg_off.test_integrity.enabled = false;
+    let ctrl_off = vet_diffs(&files, &sources, &cfg_off, false);
+    assert!(ctrl_off.findings.is_empty());
+}

@@ -28,6 +28,8 @@ Coding agents write code fast—and make predictable, expensive mistakes just as
 | **Test Integrity** | `test-integrity/deleted-assertion` | `error` | Removed or commented-out assertions inside modified tests |
 | | `test-integrity/skipped-test` | `error` | Unconditional `#[ignore]`, `it.skip`/`xit`, `@unittest.skip`, `@pytest.mark.skip` (conditional guards like `@unittest.skipUnless` are allowed) |
 | | `test-integrity/assertionless-test` | `error` | Newly added test functions containing zero assertions (`#[should_panic]` allowed) |
+| | `test-integrity/mutated-assertion` | `warn` | 1-for-1 rewrites of existing assertions (including multi-line expected values and `e2e/` suites) in the same diff as production code; ignores formatting wraps and test-only edits |
+| | `test-integrity/deleted-test` | `warn` | Deleted existing test functions or test files in the same diff as production code (relocated tests moved to another file in the same diff are allowed) |
 | **Slop Guard** | `slop-guard/empty-catch` | `error`/`warn` | Empty JS/TS `catch {}` blocks silently swallowing errors |
 | | `slop-guard/bare-except` | `error` | Python bare `except:` catching `BaseException` |
 | | `slop-guard/empty-except` | `error` | Broad Python `except Exception:` / `except BaseException:` with only `pass`/`...` (narrow idiomatic `except ValueError: pass` is allowed) |

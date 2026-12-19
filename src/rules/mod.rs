@@ -92,6 +92,8 @@ pub fn vet_diffs(
 
     let mut findings: Vec<Finding> = Vec::new();
     let mut total_added = 0usize;
+    let mut added_maps: HashMap<&str, std::collections::BTreeMap<usize, &str>> =
+        HashMap::with_capacity(files.len());
 
     for file in &files {
         total_added += file.added_count();
@@ -109,6 +111,16 @@ pub fn vet_diffs(
             if !is_suppressed(&f, src, &added_map) {
                 findings.push(f);
             }
+        }
+        added_maps.insert(file.new_path.as_str(), added_map);
+    }
+
+    let empty_added_map = std::collections::BTreeMap::new();
+    for f in ast::test_integrity::check_cross_file(&files, sources, cfg) {
+        let src = sources.get(&f.file).map(String::as_str);
+        let added_map = added_maps.get(f.file.as_str()).unwrap_or(&empty_added_map);
+        if !is_suppressed(&f, src, added_map) {
+            findings.push(f);
         }
     }
 
@@ -202,6 +214,16 @@ pub const RULE_CATALOG: &[(&str, &str, &str)] = &[
         "test-integrity/assertionless-test",
         "error",
         "Added a new test function with zero assertions",
+    ),
+    (
+        "test-integrity/mutated-assertion",
+        "warn",
+        "Rewrote existing test assertion(s) in the same diff as production code",
+    ),
+    (
+        "test-integrity/deleted-test",
+        "warn",
+        "Deleted existing test function or test file in the same diff as production code",
     ),
     (
         "slop-guard/empty-catch",

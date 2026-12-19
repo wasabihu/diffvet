@@ -39,7 +39,15 @@ pub fn is_test_file(path: &str) -> bool {
     if parts.iter().any(|p| {
         matches!(
             *p,
-            "tests" | "test" | "__tests__" | "spec" | "specs" | "fixtures" | "benches" | "examples"
+            "tests"
+                | "test"
+                | "__tests__"
+                | "spec"
+                | "specs"
+                | "e2e"
+                | "fixtures"
+                | "benches"
+                | "examples"
         )
     }) {
         return true;
@@ -71,5 +79,60 @@ pub fn is_lockfile(path: &str) -> bool {
             | "Pipfile.lock"
             | "bun.lockb"
             | "bun.lock"
+    )
+}
+
+/// Returns true for non-test source/script/query files that count as production code changes
+/// when gating cross-file test-tampering checks.
+pub fn is_prod_code_path(path: &str) -> bool {
+    if is_test_file(path) || is_lockfile(path) {
+        return false;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "rs" | "ts"
+            | "mts"
+            | "cts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "mjs"
+            | "cjs"
+            | "py"
+            | "pyi"
+            | "go"
+            | "java"
+            | "kt"
+            | "kts"
+            | "c"
+            | "cc"
+            | "cpp"
+            | "cxx"
+            | "h"
+            | "hpp"
+            | "cs"
+            | "rb"
+            | "php"
+            | "swift"
+            | "scala"
+            | "zig"
+            | "ex"
+            | "exs"
+            | "lua"
+            | "sql"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "svelte"
+            | "vue"
+            | "astro"
+            | "html"
+            | "css"
+            | "scss"
     )
 }

@@ -22,6 +22,8 @@ pub struct TestIntegrityConfig {
     pub check_deleted_assertions: bool,
     pub check_skipped_tests: bool,
     pub check_assertionless_tests: bool,
+    pub check_mutated_assertions: bool,
+    pub check_deleted_tests: bool,
 }
 
 impl Default for TestIntegrityConfig {
@@ -31,6 +33,8 @@ impl Default for TestIntegrityConfig {
             check_deleted_assertions: true,
             check_skipped_tests: true,
             check_assertionless_tests: true,
+            check_mutated_assertions: true,
+            check_deleted_tests: true,
         }
     }
 }
@@ -193,6 +197,8 @@ enabled = true
 check_deleted_assertions = true
 check_skipped_tests = true
 check_assertionless_tests = true
+check_mutated_assertions = true
+check_deleted_tests = true
 
 [slop_guard]
 enabled = true
