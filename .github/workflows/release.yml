@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing git tag to build and publish prebuilt diffvet binaries (e.g. v0.1.0)"
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build diffvet (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: diffvet-darwin-arm64.tar.gz
+            archive: tar.gz
+            run_tests: true
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: diffvet-darwin-x64.tar.gz
+            archive: tar.gz
+            run_tests: false
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: diffvet-linux-x64.tar.gz
+            archive: tar.gz
+            run_tests: true
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: diffvet-linux-arm64.tar.gz
+            archive: tar.gz
+            run_tests: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: diffvet-windows-x64.zip
+            archive: zip
+            run_tests: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Verify tag matches Cargo.toml version
+        if: ${{ matrix.run_tests && matrix.os == 'ubuntu-latest' }}
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          tag = os.environ["RELEASE_TAG"]
+          ver = tomllib.load(open("Cargo.toml", "rb"))["package"]["version"]
+          assert f"v{ver}" == tag, f"Cargo.toml {ver} != {tag}"
+          print("Version match verified:", tag)
+          PY
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+      - name: Run unit tests & clippy (native targets)
+        if: ${{ matrix.run_tests }}
+        shell: bash
+        run: |
+          cargo test --locked --all-targets
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Build stripped release binary (Unix)
+        if: ${{ matrix.archive == 'tar.gz' }}
+        shell: bash
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          mkdir -p dist
+          tar -czf "dist/${{ matrix.asset }}" -C "target/${{ matrix.target }}/release" diffvet
+          ls -lh "target/${{ matrix.target }}/release/diffvet" "dist/${{ matrix.asset }}"
+      - name: Build stripped release binary (Windows)
+        if: ${{ matrix.archive == 'zip' }}
+        shell: pwsh
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target\${{ matrix.target }}\release\diffvet.exe" -DestinationPath "dist\${{ matrix.asset }}" -Force
+          Get-Item "target\${{ matrix.target }}\release\diffvet.exe", "dist\${{ matrix.asset }}"
+      - name: Upload release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release & SHA256SUMS
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - name: Download all binary archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          LC_ALL=C sha256sum diffvet-* | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          awk -v v="${RELEASE_TAG#v}" '/^## /{if (p) exit; if (index($0, "## " v)) {p=1; next}} p' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "diffvet ${RELEASE_TAG}" > notes.md
+          fi
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Error: Invalid release tag format: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+          git rev-parse --verify "refs/tags/${RELEASE_TAG}" >/dev/null
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber -- dist/diffvet-* dist/SHA256SUMS.txt
+          else
+            gh release create "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "diffvet ${RELEASE_TAG}" \
+              --notes-file notes.md \
+              -- \
+              dist/diffvet-* \
+              dist/SHA256SUMS.txt
+          fi

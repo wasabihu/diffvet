@@ -2,7 +2,9 @@
 
 **A 50ms deterministic diff & PR gate for AI-generated code.**
 
-Zero LLM calls. Zero runtime dependencies. Single 6.8 MB Rust binary powered by `tree-sitter` and `git cat-file --batch`.
+Zero LLM calls. Zero runtime dependencies. Single ~6.9 MiB Rust binary powered by `tree-sitter` and `git cat-file --batch`.
+
+![diffvet catching AI-deleted test assertions and swallowed exceptions in 20ms](docs/demo-catch-deleted-assertion.svg)
 
 Coding agents write code fast—and make predictable, expensive mistakes just as fast: quietly deleting test assertions to get a green build, dropping `except Exception: pass` or `as any` to silence errors, leaving `todo!()` / `dbg!()` / hardcoded `/Users/...` paths in public PRs, or crossing architectural boundaries.
 
@@ -55,12 +57,15 @@ AST rules support **Rust**, **TypeScript / TSX / JavaScript**, and **Python** ou
 ## Install
 
 ```bash
-# Build from source
-cargo install --path .
+# macOS / Linux (Homebrew prebuilt binary)
+brew install wasabihu/tap/diffvet
 
-# Or once published to crates.io
+# Crates.io (once published) or from source
 cargo install diffvet --locked
+# or: cargo install --path .
 ```
+
+Prebuilt archives with `SHA256SUMS.txt` for macOS (`arm64`/`x64`), Linux (`x64`/`arm64`), and Windows (`x64`) are attached to every [GitHub Release](https://github.com/wasabihu/diffvet/releases).
 
 ---
 
