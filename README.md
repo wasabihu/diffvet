@@ -4,6 +4,8 @@
 
 Zero LLM calls. Zero runtime dependencies. Single ~6.9 MiB Rust binary powered by `tree-sitter` and `git cat-file --batch`.
 
+[Releases](https://github.com/wasabihu/diffvet/releases) · [Discussions & Feedback](https://github.com/wasabihu/diffvet/discussions) · [Report a False Positive](https://github.com/wasabihu/diffvet/issues)
+
 ![diffvet catching AI-deleted test assertions and swallowed exceptions in 20ms](docs/demo-catch-deleted-assertion.svg)
 
 Coding agents write code fast—and make predictable, expensive mistakes just as fast: quietly deleting test assertions to get a green build, dropping `except Exception: pass` or `as any` to silence errors, leaving `todo!()` / `dbg!()` / hardcoded `/Users/...` paths in public PRs, or crossing architectural boundaries.
