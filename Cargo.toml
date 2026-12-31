@@ -1,6 +1,6 @@
 [package]
 name = "diffvet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.82"
 description = "50ms deterministic diff & PR gate for AI-generated code: catches weakened tests, silent error swallowing, slop, leaks, and architecture drift."

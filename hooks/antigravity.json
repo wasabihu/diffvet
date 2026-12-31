@@ -1,8 +1,9 @@
 {
-  "hooks": {
+  "diffvet": {
     "Stop": [
       {
-        "command": "diffvet check --format agent"
+        "type": "command",
+        "command": "diffvet hook run --protocol antigravity-stop"
       }
     ]
   }

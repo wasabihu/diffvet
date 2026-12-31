@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-31
+
+Coding Agent Loop Verify release: zero-friction Stop Hook protocol adapters, anti-meta-reward-hacking guards, and agent-context output budgets—with zero new runtime dependencies.
+
+- **`diffvet hook` Subcommand (`install` / `status` / `uninstall` / `run`)**:
+  - Idempotent, backup-safe (`*.bak`), `--dry-run`-capable installation and surgical uninstall for `claude-code` (`.claude/settings.json`), `antigravity` (`.agents/hooks.json` / `~/.gemini/config/hooks.json`), and `git-pre-commit` (`.git/hooks/pre-commit`), failing closed (exit `2`) on corrupted JSON without clobbering existing user hooks.
+  - Native Stop Hook protocol runners: `--protocol claude-stop` (official `{"decision":"block","reason":"..."}` JSON with exit `0` + `stop_hook_active` infinite-loop breaker), `--protocol antigravity-stop` (official `{"decision":"continue","reason":"..."}` JSON with exit `0` + `continuationActive` loop breaker), and `--protocol generic` (`--format agent` JSON + configurable `--block-exit-code`).
+- **2 New Anti-Meta-Reward-Hacking Rules (`loop-guard`, now 24 built-in rules)**:
+  - `loop-guard/suppression-added` (`error`): blocks newly added unconditional `diffvet:allow`, wildcard `diffvet:allow(*)`, and inline suppressions targeting `test-integrity/*`, `pr-hygiene/secret-leak`, or `loop-guard/*`, while allowing targeted suppressions of non-critical rules (e.g. `slop-guard/rust-unwrap`) and ignoring Markdown docs and string literals.
+  - `loop-guard/gate-tampering` (`error`): blocks weakening `diffvet.toml` (`disable_rules`, `ignore`, `enabled = false`, `check_* = false`, or relaxing `strict_unwrap`/`require_signed`) or `.github/workflows/*.yml|yaml` (`continue-on-error: true`, deleting/commenting out `diffvet` steps) in the same diff as code/test edits, while allowing standalone config maintenance and gate-tightening commits.
+  - Hardcoded invariant: `loop-guard/*` rules can never be suppressed via inline `diffvet:allow`.
+- **Agent Output Budget (`--max-findings` & `truncated`)**:
+  - Added `--max-findings N` to `diffvet check` (unlimited by default) and `diffvet hook run` (default `20`), preserving errors ahead of warnings and emitting top-level `"truncated"` only when non-zero (100% v0.1 JSON backward compatible).
+
 ## 0.1.0 — 2026-12-21
 
 Initial open-source release of `diffvet`, a deterministic 50ms diff & PR gate for AI-generated code (zero LLM calls, zero runtime dependencies, single `~6.9 MiB` Rust binary).

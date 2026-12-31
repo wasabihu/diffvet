@@ -11,8 +11,27 @@ pub struct Config {
     pub test_integrity: TestIntegrityConfig,
     pub slop_guard: SlopGuardConfig,
     pub pr_hygiene: PrHygieneConfig,
+    pub loop_guard: LoopGuardConfig,
     pub arch: ArchConfig,
     pub scope: ScopeConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoopGuardConfig {
+    pub enabled: bool,
+    pub check_suppression_added: bool,
+    pub check_gate_tampering: bool,
+}
+
+impl Default for LoopGuardConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            check_suppression_added: true,
+            check_gate_tampering: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +234,11 @@ check_secrets = true
 check_lockfiles = true
 require_signed = false
 forbid_emails = []
+
+[loop_guard]
+enabled = true
+check_suppression_added = true
+check_gate_tampering = true
 
 # Example architectural boundaries (uncomment and tailor to your repo):
 # [[arch.forbid_imports]]

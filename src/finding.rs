@@ -27,6 +27,10 @@ pub struct Finding {
     pub hint: String,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub ok: bool,
@@ -35,6 +39,8 @@ pub struct Report {
     pub errors: usize,
     pub warnings: usize,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub truncated: usize,
     pub findings: Vec<Finding>,
 }
 
@@ -69,13 +75,24 @@ impl Report {
             errors,
             warnings,
             elapsed_ms,
+            truncated: 0,
             findings,
+        }
+    }
+
+    /// Limit serialized/displayed `findings` to at most `max_findings`, preserving errors before
+    /// warnings (already sorted first) while keeping `errors`, `warnings`, and `ok` exact.
+    pub fn truncate_findings(&mut self, max_findings: usize) {
+        if self.findings.len() > max_findings {
+            let dropped = self.findings.len() - max_findings;
+            self.findings.truncate(max_findings);
+            self.truncated += dropped;
         }
     }
 
     /// Compact human-readable terminal report.
     pub fn render_human(&self) -> String {
-        if self.findings.is_empty() {
+        if self.findings.is_empty() && self.truncated == 0 {
             return format!(
                 "diffvet: PASS ({} files, +{} lines, {}ms)\n",
                 self.files_checked, self.added_lines, self.elapsed_ms
@@ -90,6 +107,12 @@ impl Report {
             out.push_str(&format!(
                 "{sev}  {}:{}  [{}]  {}\n       hint: {}\n",
                 f.file, f.line, f.rule, f.message, f.hint
+            ));
+        }
+        if self.truncated > 0 {
+            out.push_str(&format!(
+                "... ({} more finding(s) truncated by --max-findings)\n",
+                self.truncated
             ));
         }
         let status = if self.ok { "PASS" } else { "FAIL" };

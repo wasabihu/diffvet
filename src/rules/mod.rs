@@ -1,5 +1,6 @@
 pub mod arch;
 pub mod hygiene;
+pub mod loop_guard;
 pub mod scope;
 
 use crate::ast;
@@ -26,48 +27,24 @@ fn build_ignore_set(patterns: &[String]) -> GlobSet {
 
 /// Checks if a finding at 1-based `line` is explicitly suppressed via `diffvet:allow`
 /// on the same line or immediately preceding line.
+///
+/// INVARIANT: `loop-guard/*` rules can NEVER be suppressed via inline `diffvet:allow`.
 fn is_suppressed(
     finding: &Finding,
-    source: Option<&str>,
-    added_map: &std::collections::BTreeMap<usize, &str>,
+    directives: &std::collections::BTreeMap<usize, loop_guard::AllowDirective>,
 ) -> bool {
-    let check_text = |line_text: &str| -> bool {
-        let Some(pos) = line_text.find("diffvet:allow") else {
-            return false;
-        };
-        let rest = &line_text[pos + "diffvet:allow".len()..];
-        if let Some(after_paren) = rest.strip_prefix('(') {
-            if let Some(end) = after_paren.find(')') {
-                let inner = &after_paren[..end];
-                return inner.split(',').any(|tok| {
-                    let t = tok.trim();
-                    t == "*" || t == finding.rule || finding.rule.starts_with(&format!("{t}/"))
-                });
-            }
-        }
-        true
-    };
-
-    if let Some(src) = source {
-        let lines: Vec<&str> = src.lines().collect();
-        if finding.line >= 1 && finding.line <= lines.len() {
-            if check_text(lines[finding.line - 1]) {
-                return true;
-            }
-            if finding.line >= 2 && check_text(lines[finding.line - 2]) {
-                return true;
-            }
-        }
+    if finding.rule.starts_with("loop-guard/") {
+        return false;
     }
 
-    if let Some(cur) = added_map.get(&finding.line) {
-        if check_text(cur) {
+    if let Some(dir) = directives.get(&finding.line) {
+        if dir.matches_rule(&finding.rule) {
             return true;
         }
     }
     if finding.line >= 2 {
-        if let Some(prev) = added_map.get(&(finding.line - 1)) {
-            if check_text(prev) {
+        if let Some(dir) = directives.get(&(finding.line - 1)) {
+            if dir.matches_rule(&finding.rule) {
                 return true;
             }
         }
@@ -92,38 +69,43 @@ pub fn vet_diffs(
 
     let mut findings: Vec<Finding> = Vec::new();
     let mut total_added = 0usize;
-    let mut added_maps: HashMap<&str, std::collections::BTreeMap<usize, &str>> =
-        HashMap::with_capacity(files.len());
+    let mut directive_maps: HashMap<
+        &str,
+        std::collections::BTreeMap<usize, loop_guard::AllowDirective>,
+    > = HashMap::with_capacity(files.len());
 
     for file in &files {
         total_added += file.added_count();
         let src = sources.get(&file.new_path).map(String::as_str);
-        let added_map = file.added_lines_map();
+        let directives = loop_guard::extract_allow_directives(file, src);
 
         let mut file_findings = Vec::new();
         file_findings.extend(hygiene::check_file(file, cfg));
+        file_findings.extend(loop_guard::check_suppression_added(file, &directives, cfg));
         if let Some(s) = src {
             file_findings.extend(ast::test_integrity::check(file, s, cfg));
             file_findings.extend(ast::slop::check(file, s, cfg));
         }
 
         for f in file_findings {
-            if !is_suppressed(&f, src, &added_map) {
+            if !is_suppressed(&f, &directives) {
                 findings.push(f);
             }
         }
-        added_maps.insert(file.new_path.as_str(), added_map);
+        directive_maps.insert(file.new_path.as_str(), directives);
     }
 
-    let empty_added_map = std::collections::BTreeMap::new();
+    let empty_directives = std::collections::BTreeMap::new();
     for f in ast::test_integrity::check_cross_file(&files, sources, cfg) {
-        let src = sources.get(&f.file).map(String::as_str);
-        let added_map = added_maps.get(f.file.as_str()).unwrap_or(&empty_added_map);
-        if !is_suppressed(&f, src, added_map) {
+        let directives = directive_maps
+            .get(f.file.as_str())
+            .unwrap_or(&empty_directives);
+        if !is_suppressed(&f, directives) {
             findings.push(f);
         }
     }
 
+    findings.extend(loop_guard::check_gate_tampering(all_files, sources, cfg));
     findings.extend(hygiene::check_lockfiles(&files, cfg));
     findings.extend(arch::check(&files, sources, cfg));
     findings.extend(scope::check(&files, cfg));
@@ -151,12 +133,50 @@ pub fn vet_repo(
     let ignore_set = build_ignore_set(&cfg.ignore);
     let paths_to_read: Vec<String> = parsed
         .iter()
-        .filter(|f| !f.is_deleted && !f.is_binary && !ignore_set.is_match(&f.new_path))
+        .filter(|f| {
+            !f.is_deleted
+                && !f.is_binary
+                && (!ignore_set.is_match(&f.new_path)
+                    || loop_guard::is_gate_config_file(&f.new_path))
+        })
         .map(|f| f.new_path.clone())
         .collect();
     let sources = read_target_files(repo_root, target, &paths_to_read);
 
-    let mut report = vet_diffs(&parsed, &sources, cfg, fail_on_warn);
+    let mut effective_cfg = cfg.clone();
+    // Anti-self-disabling defense: if this diff modifies/deletes `diffvet.toml` itself and the
+    // working-tree config disables `loop-guard/gate-tampering`, verify against `HEAD`'s config so
+    // an agent cannot turn off `loop_guard` in the same diff as code edits.
+    let gate_tampering_active = effective_cfg.loop_guard.enabled
+        && effective_cfg.loop_guard.check_gate_tampering
+        && effective_cfg.is_rule_enabled("loop-guard/gate-tampering");
+    if !gate_tampering_active {
+        if let Some(cfg_file) = parsed
+            .iter()
+            .find(|f| matches!(f.new_path.as_str(), "diffvet.toml" | ".diffvet.toml"))
+        {
+            let head_cfg = crate::diff::read_target_file(
+                repo_root,
+                &DiffTarget::Base(String::new()),
+                &cfg_file.new_path,
+            )
+            .and_then(|raw| toml::from_str::<Config>(&raw).ok())
+            .unwrap_or_default();
+            if head_cfg.loop_guard.enabled
+                && head_cfg.loop_guard.check_gate_tampering
+                && head_cfg.is_rule_enabled("loop-guard/gate-tampering")
+            {
+                effective_cfg.loop_guard.enabled = true;
+                effective_cfg.loop_guard.check_gate_tampering = true;
+                effective_cfg.disable_rules.retain(|r| {
+                    let lower = r.trim().to_ascii_lowercase();
+                    lower != "loop-guard" && lower != "loop-guard/gate-tampering"
+                });
+            }
+        }
+    }
+
+    let mut report = vet_diffs(&parsed, &sources, &effective_cfg, fail_on_warn);
 
     if cfg.pr_hygiene.enabled
         && cfg.pr_hygiene.require_signed
@@ -289,6 +309,16 @@ pub const RULE_CATALOG: &[(&str, &str, &str)] = &[
         "pr-hygiene/unsigned-commit",
         "error",
         "Unsigned git commit when `--require-signed` is enabled",
+    ),
+    (
+        "loop-guard/suppression-added",
+        "error",
+        "Added unconditional/wildcard `diffvet:allow` or suppressed a non-bypassable guard",
+    ),
+    (
+        "loop-guard/gate-tampering",
+        "error",
+        "Weakened `diffvet.toml` or CI gate workflow in the same diff as code/test changes",
     ),
     (
         "arch-boundary/forbid-import",

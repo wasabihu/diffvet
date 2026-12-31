@@ -26,12 +26,17 @@ check_secrets = true
 check_lockfiles = true
 require_signed = false
 
+[loop_guard]
+enabled = true
+check_suppression_added = true
+check_gate_tampering = true
+
 [[arch.forbid_imports]]
 from = "src/diff.rs"
-deny = ["crate::ast", "crate::rules"]
-reason = "Diff parser layer must stay pure and independent of AST or rule modules."
+deny = ["crate::ast", "crate::rules", "crate::hook"]
+reason = "Diff parser layer must stay pure and independent of AST, rules, or hook modules."
 
 [[arch.forbid_imports]]
 from = "src/finding.rs"
-deny = ["crate::ast", "crate::rules", "crate::diff"]
+deny = ["crate::ast", "crate::rules", "crate::diff", "crate::hook"]
 reason = "Finding/Report schema must remain a leaf module."

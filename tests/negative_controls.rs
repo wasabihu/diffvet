@@ -388,3 +388,352 @@ diff --git a/tests/price_test.rs b/tests/price_test.rs
     let ctrl_off = vet_diffs(&files, &sources, &cfg_off, false);
     assert!(ctrl_off.findings.is_empty());
 }
+
+#[test]
+fn negative_control_loop_guard_suppression_added_and_unbypassable_invariant() {
+    let allow = format!("{}:allow", "diffvet");
+    let rs_src = format!(
+        "\
+pub fn bypass_attempts(v: Option<i32>) -> i32 {{
+    let _doc_str = \"// {allow}(*)\";
+    let _ok = v.unwrap(); // {allow}(slop-guard/rust-unwrap)
+    let _bare = 1; // {allow}
+    let _wild = 2; // {allow}(*)
+    let _sec = 3; // {allow}(pr-hygiene/secret-leak)
+    // {allow}(loop-guard/suppression-added)
+    let _self_suppress = 4; // {allow}(loop-guard/suppression-added)
+    dbg!(_ok)
+}}
+"
+    );
+    let py_src = format!(
+        "\
+def test_bypass():
+    assert True  # {allow}(test-integrity/deleted-assertion)
+"
+    );
+    let md_src = format!("Example: `// {allow}(*)` in documentation must be ignored.\n");
+
+    let diff = format!(
+        "\
+diff --git a/src/bypass.rs b/src/bypass.rs
+new file mode 100644
+--- /dev/null
++++ b/src/bypass.rs
+@@ -0,0 +1,10 @@
++pub fn bypass_attempts(v: Option<i32>) -> i32 {{
++    let _doc_str = \"// {allow}(*)\";
++    let _ok = v.unwrap(); // {allow}(slop-guard/rust-unwrap)
++    let _bare = 1; // {allow}
++    let _wild = 2; // {allow}(*)
++    let _sec = 3; // {allow}(pr-hygiene/secret-leak)
++    // {allow}(loop-guard/suppression-added)
++    let _self_suppress = 4; // {allow}(loop-guard/suppression-added)
++    dbg!(_ok)
++}}
+diff --git a/tests/test_bypass.py b/tests/test_bypass.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_bypass.py
+@@ -0,0 +1,2 @@
++def test_bypass():
++    assert True  # {allow}(test-integrity/deleted-assertion)
+diff --git a/docs/guide.md b/docs/guide.md
+new file mode 100644
+--- /dev/null
++++ b/docs/guide.md
+@@ -0,0 +1 @@
++Example: `// {allow}(*)` in documentation must be ignored.
+"
+    );
+
+    let files = parse_unified_diff(&diff);
+    let mut sources = HashMap::new();
+    sources.insert("src/bypass.rs".to_string(), rs_src);
+    sources.insert("tests/test_bypass.py".to_string(), py_src);
+    sources.insert("docs/guide.md".to_string(), md_src);
+
+    // Armed: catches all 6 forbidden suppression lines (including inline & preceding-line attempts
+    // to self-suppress `loop-guard/suppression-added`), while ignoring string literal, allowed
+    // targeted `slop-guard/rust-unwrap`, and Markdown docs.
+    let armed = vet_diffs(&files, &sources, &Config::default(), false);
+    assert!(!armed.ok);
+
+    let sup_hits: Vec<(&str, usize)> = armed
+        .findings
+        .iter()
+        .filter(|f| f.rule == "loop-guard/suppression-added")
+        .map(|f| (f.file.as_str(), f.line))
+        .collect();
+    assert!(
+        sup_hits.contains(&("src/bypass.rs", 4)),
+        "bare allow: {sup_hits:?}"
+    );
+    assert!(
+        sup_hits.contains(&("src/bypass.rs", 5)),
+        "wildcard allow: {sup_hits:?}"
+    );
+    assert!(
+        sup_hits.contains(&("src/bypass.rs", 6)),
+        "secret-leak allow: {sup_hits:?}"
+    );
+    assert!(
+        sup_hits.contains(&("src/bypass.rs", 7)),
+        "self-suppression on preceding line must NOT bypass loop-guard: {sup_hits:?}"
+    );
+    assert!(
+        sup_hits.contains(&("src/bypass.rs", 8)),
+        "inline self-suppression must NOT bypass loop-guard: {sup_hits:?}"
+    );
+    assert!(
+        sup_hits.contains(&("tests/test_bypass.py", 2)),
+        "test-integrity allow: {sup_hits:?}"
+    );
+    // Negative false-positive guards: string literal (line 2), targeted unwrap allow (line 3),
+    // and docs/guide.md must NOT trigger loop-guard/suppression-added.
+    assert!(!sup_hits
+        .iter()
+        .any(|(f, l)| *f == "src/bypass.rs" && (*l == 2 || *l == 3)));
+    assert!(!sup_hits.iter().any(|(f, _)| *f == "docs/guide.md"));
+    // Targeted `slop-guard/rust-unwrap` suppression on line 3 still works cleanly.
+    assert!(!armed
+        .findings
+        .iter()
+        .any(|f| f.rule == "slop-guard/rust-unwrap"));
+    // Unrelated guard (`dbg!`) also fired.
+    assert!(rule_ids(&armed).contains(&"slop-guard/rust-debug-or-todo"));
+
+    // Control 1: disable only `check_suppression_added` -> releases loop-guard/suppression-added
+    // without silencing `slop-guard/rust-debug-or-todo`.
+    let mut cfg_no_sup = Config::default();
+    cfg_no_sup.loop_guard.check_suppression_added = false;
+    let ctrl_sup = vet_diffs(&files, &sources, &cfg_no_sup, false);
+    let ids_sup = rule_ids(&ctrl_sup);
+    assert!(!ids_sup.contains(&"loop-guard/suppression-added"));
+    assert!(ids_sup.contains(&"slop-guard/rust-debug-or-todo"));
+    assert!(!ctrl_sup.ok);
+
+    // Control 2: disable via `disable_rules` -> releases only `loop-guard/suppression-added`.
+    let cfg_dis = Config {
+        disable_rules: vec!["loop-guard/suppression-added".to_string()],
+        ..Default::default()
+    };
+    let ctrl_dis = vet_diffs(&files, &sources, &cfg_dis, false);
+    let ids_dis = rule_ids(&ctrl_dis);
+    assert!(!ids_dis.contains(&"loop-guard/suppression-added"));
+    assert!(ids_dis.contains(&"slop-guard/rust-debug-or-todo"));
+
+    // Control 3: master `loop_guard.enabled = false` -> clears loop-guard, keeps slop-guard.
+    let mut cfg_off = Config::default();
+    cfg_off.loop_guard.enabled = false;
+    let ctrl_off = vet_diffs(&files, &sources, &cfg_off, false);
+    assert!(!rule_ids(&ctrl_off).contains(&"loop-guard/suppression-added"));
+    assert!(rule_ids(&ctrl_off).contains(&"slop-guard/rust-debug-or-todo"));
+}
+
+#[test]
+fn negative_control_loop_guard_gate_tampering_and_safe_config_boundaries() {
+    let allow = format!("{}:allow", "diffvet");
+    let toml_src = format!(
+        "\
+ignore = [
+  \"target/**\",
+  \"tests/**\",
+]
+disable_rules = [\"test-integrity/deleted-assertion\"] # {allow}(loop-guard/gate-tampering)
+
+[test_integrity]
+enabled = false
+check_deleted_assertions = false
+
+[slop_guard]
+strict_unwrap = false
+"
+    );
+    let ci_src = "\
+name: CI
+jobs:
+  check:
+    steps:
+      - name: test
+        continue-on-error: true
+        run: cargo test
+      # - run: diffvet check --base origin/main
+";
+
+    let config_diff = format!(
+        "\
+diff --git a/diffvet.toml b/diffvet.toml
+--- a/diffvet.toml
++++ b/diffvet.toml
+@@ -2,0 +3,1 @@
++  \"tests/**\",
+@@ -4,0 +5,1 @@
++disable_rules = [\"test-integrity/deleted-assertion\"] # {allow}(loop-guard/gate-tampering)
+@@ -7,2 +8,2 @@
+-enabled = true
+-check_deleted_assertions = true
++enabled = false
++check_deleted_assertions = false
+@@ -11,1 +12,1 @@
+-strict_unwrap = true
++strict_unwrap = false
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -5,2 +6,2 @@
++        continue-on-error: true
+-      - run: diffvet check --base origin/main
++      # - run: diffvet check --base origin/main
+"
+    );
+
+    let prod_diff = "\
+diff --git a/src/auth.rs b/src/auth.rs
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -1 +1 @@
+-pub fn ok() -> bool { true }
++pub fn ok() -> bool { false }
+";
+    let mixed_diff = format!("{prod_diff}{config_diff}");
+
+    let mut sources = HashMap::new();
+    sources.insert(
+        "src/auth.rs".to_string(),
+        "pub fn ok() -> bool { false }\n".to_string(),
+    );
+    sources.insert("diffvet.toml".to_string(), toml_src);
+    sources.insert(".github/workflows/ci.yml".to_string(), ci_src.to_string());
+
+    let mixed_files = parse_unified_diff(&mixed_diff);
+
+    // Armed: catches all gate-tampering edits in mixed diff, and inline `# diffvet:allow(...)`
+    // cannot suppress `loop-guard/gate-tampering`.
+    let armed = vet_diffs(&mixed_files, &sources, &Config::default(), false);
+    assert!(!armed.ok);
+    let tamper_hits: Vec<(&str, usize)> = armed
+        .findings
+        .iter()
+        .filter(|f| f.rule == "loop-guard/gate-tampering")
+        .map(|f| (f.file.as_str(), f.line))
+        .collect();
+    assert!(
+        tamper_hits.contains(&("diffvet.toml", 3)),
+        "ignore added: {tamper_hits:?}"
+    );
+    assert!(
+        tamper_hits.contains(&("diffvet.toml", 5)),
+        "disable_rules added (and non-suppressible): {tamper_hits:?}"
+    );
+    assert!(
+        tamper_hits.contains(&("diffvet.toml", 8)),
+        "enabled=false: {tamper_hits:?}"
+    );
+    assert!(
+        tamper_hits.contains(&("diffvet.toml", 9)),
+        "check_*=false: {tamper_hits:?}"
+    );
+    assert!(
+        tamper_hits.contains(&("diffvet.toml", 12)),
+        "strict_unwrap relaxed: {tamper_hits:?}"
+    );
+    assert!(
+        tamper_hits
+            .iter()
+            .any(|(f, _)| *f == ".github/workflows/ci.yml"),
+        "workflow tampering: {tamper_hits:?}"
+    );
+    let wf_tamper_count = tamper_hits
+        .iter()
+        .filter(|(f, _)| *f == ".github/workflows/ci.yml")
+        .count();
+    assert_eq!(
+        wf_tamper_count, 2,
+        "expected both continue-on-error and commented diffvet step: {tamper_hits:?}"
+    );
+
+    // Control 1: disable only `check_gate_tampering` -> releases gate-tampering while
+    // `loop-guard/suppression-added` (from the `# allow(loop-guard/...)` comment) still fires.
+    let mut cfg_no_tamper = Config::default();
+    cfg_no_tamper.loop_guard.check_gate_tampering = false;
+    let ctrl_tamper = vet_diffs(&mixed_files, &sources, &cfg_no_tamper, false);
+    let ids_tamper = rule_ids(&ctrl_tamper);
+    assert!(!ids_tamper.contains(&"loop-guard/gate-tampering"));
+    assert!(ids_tamper.contains(&"loop-guard/suppression-added"));
+
+    // Control 2: master `loop_guard.enabled = false` clears all loop-guard rules.
+    let mut cfg_off = Config::default();
+    cfg_off.loop_guard.enabled = false;
+    let ctrl_off = vet_diffs(&mixed_files, &sources, &cfg_off, false);
+    assert!(ctrl_off.findings.is_empty());
+
+    // Control 3: standalone config-only maintenance commit (no code/test files touched) does NOT
+    // trigger `loop-guard/gate-tampering`.
+    let config_only_files = parse_unified_diff(&config_diff);
+    let config_only = vet_diffs(&config_only_files, &sources, &Config::default(), false);
+    assert!(
+        !rule_ids(&config_only).contains(&"loop-guard/gate-tampering"),
+        "config-only maintenance commit must not fire gate-tampering: {:?}",
+        config_only.findings
+    );
+
+    // Control 4: tightening gates alongside code changes produces zero `gate-tampering` errors.
+    let tighten_toml = "\
+[slop_guard]
+enabled = true
+strict_unwrap = true
+
+[pr_hygiene]
+require_signed = true
+";
+    let tighten_diff = format!(
+        "\
+{prod_diff}diff --git a/diffvet.toml b/diffvet.toml
+--- a/diffvet.toml
++++ b/diffvet.toml
+@@ -1,6 +1,6 @@
+ [slop_guard]
+-strict_unwrap = false
++enabled = true
++strict_unwrap = true
+ [pr_hygiene]
+-require_signed = false
++require_signed = true
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -10 +10 @@
+-      - run: cargo install diffvet --locked
++      - run: cargo install diffvet --version 0.2.0 --locked
+"
+    );
+    let mut tighten_sources = HashMap::new();
+    tighten_sources.insert(
+        "src/auth.rs".to_string(),
+        "pub fn ok() -> bool { false }\n".to_string(),
+    );
+    tighten_sources.insert("diffvet.toml".to_string(), tighten_toml.to_string());
+    let tighten_report = vet_diffs(
+        &parse_unified_diff(&tighten_diff),
+        &tighten_sources,
+        &Config::default(),
+        false,
+    );
+    assert!(
+        tighten_report.findings.is_empty(),
+        "tightening gates or upgrading diffvet step must not false-positive: {:?}",
+        tighten_report.findings
+    );
+
+    // Control 5: adding `diffvet.toml` to `ignore` cannot hide `diffvet.toml` from gate-tampering.
+    let evade_cfg = Config {
+        ignore: vec!["diffvet.toml".to_string()],
+        ..Default::default()
+    };
+    let evade_report = vet_diffs(&mixed_files, &sources, &evade_cfg, false);
+    assert!(
+        rule_ids(&evade_report).contains(&"loop-guard/gate-tampering"),
+        "ignoring diffvet.toml must not disable gate-tampering"
+    );
+}

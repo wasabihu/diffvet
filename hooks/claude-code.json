@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "diffvet check --format agent"
+            "command": "diffvet hook run --protocol claude-stop"
           }
         ]
       }

@@ -47,6 +47,8 @@ Coding agents write code fast—and make predictable, expensive mistakes just as
 | | `pr-hygiene/forbidden-email` | `error` | Configured personal/private emails in public diffs |
 | | `pr-hygiene/lockfile-drift` | `warn` | Lockfile edits without matching manifest edits (`Cargo.toml`, `package.json`, `pyproject.toml`) |
 | | `pr-hygiene/unsigned-commit` | `error` | Unsigned commits when `--require-signed` is enabled |
+| **Loop Guard** | `loop-guard/suppression-added` | `error` | Unconditional/wildcard `diffvet:allow` or inline suppression of `test-integrity/*`, `pr-hygiene/secret-leak`, or `loop-guard/*` (never bypassable via `diffvet:allow`) |
+| | `loop-guard/gate-tampering` | `error` | Weakening `diffvet.toml` (`disable_rules`, `ignore`, `enabled = false`, `check_* = false`) or CI workflows (`continue-on-error: true`, removing/commenting `diffvet` steps) in the same diff as code/test edits |
 | **Architecture** | `arch-boundary/forbid-import` | `error` | Declarative AST import boundaries in `diffvet.toml` (e.g., `kernel/**` must not import `plugins/`) |
 | | `arch-boundary/paired-file` | `error` | Source changed without regenerating paired generated artifact (e.g., `parser.y` -> `parser.go`) |
 | **Scope Guard** | `scope-guard/max-files` | `error` | Diff exceeds `--max-files N` |
@@ -86,11 +88,17 @@ diffvet check --staged
 # Check a feature branch before opening a PR
 diffvet check --base origin/main --require-signed
 
-# Force compact single-line JSON for AI coding agent hooks or CI
-diffvet check --format agent
+# Force compact single-line JSON for AI coding agent hooks or CI (cap output budget with --max-findings)
+diffvet check --format agent --max-findings 20
 
 # Enforce strict task scope during an agent run
 diffvet check --max-files 5 --allow "src/**" --allow "tests/**"
+
+# Install Stop / pre-commit verification hooks in one command (idempotent, preserves existing hooks)
+diffvet hook install --agent claude-code --scope project
+diffvet hook install --agent antigravity --scope project
+diffvet hook install --agent git-pre-commit
+diffvet hook status
 
 # Generate a starter diffvet.toml
 diffvet init
@@ -136,17 +144,38 @@ reason = "Run `make parser` whenever parser.y changes."
 
 ### Inline Suppression
 
-Suppress a specific justified line on the same line or the line above:
+Suppress a specific justified non-critical rule on the same line or the line above:
 
 ```rust
 let val = opt.unwrap(); // diffvet:allow(slop-guard/rust-unwrap)
 ```
 
+Unconditional `diffvet:allow`, wildcard `diffvet:allow(*)`, and inline suppressions targeting `test-integrity/*`, `pr-hygiene/secret-leak`, or `loop-guard/*` are blocked by `loop-guard/suppression-added`. `loop-guard/*` rules themselves can never be suppressed inline.
+
 ---
 
 ## Agent & CI Integrations
 
-Ready-to-use templates live in [`hooks/`](hooks/):
+Install directly with `diffvet hook install` (creates `.bak` before editing existing files, fails closed on corrupted JSON, supports `--dry-run`, and safely removes only diffvet entries on `uninstall`):
+
+```bash
+# Claude Code Stop Hook (.claude/settings.json or --scope user for ~/.claude/settings.json)
+# Emits official {"decision":"block","reason":"..."} JSON (exit 0) and respects stop_hook_active
+diffvet hook install --agent claude-code --scope project
+
+# Antigravity Stop Hook (.agents/hooks.json or --scope user for ~/.gemini/config/hooks.json)
+# Emits {"decision":"continue","reason":"..."} JSON (exit 0) and respects continuationActive
+diffvet hook install --agent antigravity --scope project
+
+# Git pre-commit hook (.git/hooks/pre-commit)
+diffvet hook install --agent git-pre-commit
+
+# Inspect or cleanly remove installed hooks
+diffvet hook status
+diffvet hook uninstall --agent claude-code --scope project
+```
+
+Ready-to-use templates also live in [`hooks/`](hooks/):
 
 - **Claude Code Stop Hook**: [`hooks/claude-code.json`](hooks/claude-code.json)
 - **Antigravity Hook**: [`hooks/antigravity.json`](hooks/antigravity.json)

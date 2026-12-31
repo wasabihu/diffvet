@@ -152,3 +152,69 @@ diff --git a/docs/readme.md b/docs/readme.md
     assert!(ids.contains(&"scope-guard/max-files"));
     assert!(ids.contains(&"scope-guard/outside-allowed"));
 }
+
+#[test]
+fn report_truncation_preserves_errors_before_warnings_and_omits_zero_truncated_in_json() {
+    use diffvet::finding::{Finding, Report, Severity};
+
+    let findings = vec![
+        Finding {
+            rule: "slop-guard/rust-unwrap".to_string(),
+            severity: Severity::Warn,
+            file: "src/a.rs".to_string(),
+            line: 10,
+            message: "w1".to_string(),
+            hint: "h".to_string(),
+        },
+        Finding {
+            rule: "slop-guard/rust-debug-or-todo".to_string(),
+            severity: Severity::Error,
+            file: "src/b.rs".to_string(),
+            line: 5,
+            message: "e1".to_string(),
+            hint: "h".to_string(),
+        },
+        Finding {
+            rule: "slop-guard/rust-unwrap".to_string(),
+            severity: Severity::Warn,
+            file: "src/c.rs".to_string(),
+            line: 20,
+            message: "w2".to_string(),
+            hint: "h".to_string(),
+        },
+        Finding {
+            rule: "pr-hygiene/secret-leak".to_string(),
+            severity: Severity::Error,
+            file: "src/d.rs".to_string(),
+            line: 1,
+            message: "e2".to_string(),
+            hint: "h".to_string(),
+        },
+    ];
+
+    let mut report = Report::from_findings(4, 10, 7, findings, false);
+    // Untruncated report MUST omit `truncated` from JSON for v0.1 backward compatibility.
+    let v01_json: serde_json::Value =
+        serde_json::from_str(&report.render_agent_json()).expect("valid json");
+    assert!(v01_json.get("truncated").is_none());
+    assert_eq!(v01_json["findings"].as_array().unwrap().len(), 4);
+
+    // Truncating to 2 retains both Errors and records `truncated: 2` while keeping totals intact.
+    report.truncate_findings(2);
+    assert!(!report.ok);
+    assert_eq!(report.errors, 2);
+    assert_eq!(report.warnings, 2);
+    assert_eq!(report.truncated, 2);
+    assert_eq!(report.findings.len(), 2);
+    assert!(report
+        .findings
+        .iter()
+        .all(|f| f.severity == Severity::Error));
+
+    let trunc_json: serde_json::Value =
+        serde_json::from_str(&report.render_agent_json()).expect("valid json");
+    assert_eq!(trunc_json["truncated"], 2);
+    assert_eq!(trunc_json["errors"], 2);
+    assert_eq!(trunc_json["warnings"], 2);
+    assert_eq!(trunc_json["findings"].as_array().unwrap().len(), 2);
+}
